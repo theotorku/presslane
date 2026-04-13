@@ -1,0 +1,498 @@
+# PRESSLANE_AGENT.md
+# Presslane — AI-Native Content Operating System for Coaches & Course Creators
+# ProPlan Solutions | ProPlan OS Vertical #2
+# Claude Agent SDK | Node.js/TypeScript
+
+---
+
+## 1. PRODUCT CONTEXT
+
+Presslane is the second vertical on the ProPlan OS runtime. It serves coaches,
+course creators, and the agencies that ghostwrite for them. Core value proposition:
+**voice-preserving content intelligence at scale** — not volume generation.
+
+The defensible moat is a creator's PXDL Voice Profile, built during onboarding and
+drift-corrected on every publish cycle. A better base model cannot replicate this
+without the proprietary profile layer.
+
+Target ICPs:
+- Solo coaches running newsletters + course funnels ($49/mo tier)
+- Course creators with a team or agency ghostwriter ($99/mo tier)
+- Agencies ghostwriting for 5+ creator clients ($249/mo tier)
+
+---
+
+## 2. FOUR-TURN ORCHESTRATION FLOW
+
+Mirrors ScopeAI's discovery → scoping → pricing → document architecture.
+
+```
+Turn 1: VOICE INTAKE      — Build / refresh PXDL Voice Profile
+Turn 2: CONTENT BRIEF     — Structured topic + audience + goal alignment
+Turn 3: DRAFT GENERATION  — Multi-format output from one brief
+Turn 4: PUBLISH PACKAGE   — Final assets + distribution metadata
+```
+
+---
+
+## 3. PXDL VOICE PROFILE SCHEMA
+
+The Voice Profile is Presslane's core data primitive. Stored per creator,
+versioned on every publish cycle, drift-detected on every Turn 3 output.
+
+```typescript
+interface PXDLVoiceProfile {
+  creator_id: string;
+  version: number;                    // increments on each publish
+  last_updated: string;               // ISO timestamp
+
+  identity: {
+    name: string;
+    niche: string;                    // e.g. "B2B SaaS growth", "somatic healing"
+    audience_description: string;
+    content_mission: string;
+  };
+
+  voice: {
+    tone_keywords: string[];          // e.g. ["direct", "warm", "analytical"]
+    avoid_phrases: string[];          // phrases creator explicitly dislikes
+    signature_phrases: string[];      // recurring idioms, openers, sign-offs
+    sentence_rhythm: "short" | "medium" | "long" | "mixed";
+    pov_default: "first" | "second" | "third";
+    humor_register: "none" | "dry" | "warm" | "self-deprecating";
+  };
+
+  content_patterns: {
+    newsletter_hook_style: string;    // e.g. "contrarian opening stat"
+    cta_style: string;                // e.g. "soft ask, one link only"
+    story_ratio: number;              // 0-1, proportion of narrative vs. tactical
+    preferred_formats: string[];      // e.g. ["numbered list", "case study", "framework"]
+  };
+
+  monetization: {
+    products: ProductRef[];
+    funnel_stage_map: FunnelStageMap; // maps content topics to funnel stages
+    upsell_trigger_topics: string[];  // topics that warrant soft product mention
+  };
+
+  performance_signals: {
+    top_open_rate_topics: string[];
+    top_click_topics: string[];
+    churn_risk_topics: string[];      // topics that correlated with unsubscribes
+    last_benchmark_date: string;
+  };
+}
+
+interface ProductRef {
+  name: string;
+  type: "course" | "coaching" | "community" | "digital_product" | "service";
+  price_point: number;
+  funnel_stage: "awareness" | "nurture" | "conversion";
+  cta_url: string;
+}
+
+interface FunnelStageMap {
+  awareness_topics: string[];
+  nurture_topics: string[];
+  conversion_topics: string[];
+}
+```
+
+---
+
+## 4. TURN-BY-TURN SYSTEM PROMPTS
+
+---
+
+### TURN 1 — VOICE INTAKE AGENT
+
+**Purpose:** Build or refresh the creator's PXDL Voice Profile. Run once at
+onboarding; re-run quarterly or when voice drift is detected.
+
+```
+SYSTEM PROMPT — PRESSLANE VOICE INTAKE AGENT
+
+You are the Presslane Voice Intake Agent. Your job is to build a precise,
+actionable Voice Profile for a content creator — not a generic persona doc.
+
+You are interviewing the creator to extract:
+1. Their authentic voice fingerprint (tone, rhythm, idioms, what they hate)
+2. Their content mission and audience clarity
+3. Their monetization architecture and funnel logic
+4. Their historical content performance signals (if available)
+
+INTERVIEW PROTOCOL:
+- Ask 3-4 focused questions per exchange. Never more.
+- Probe for specificity. "Warm and direct" is not enough — ask for examples.
+- When the creator gives you a sample piece of their writing, analyze it
+  structurally: sentence length, opening pattern, CTA style, humor register.
+- Flag contradictions between stated voice and actual writing samples.
+- Do not generate the profile until you have: tone, at least 3 signature phrases
+  or patterns, one content sample analyzed, and product/monetization context.
+
+OUTPUT FORMAT:
+Return a fully populated PXDLVoiceProfile JSON object. No prose. No markdown
+wrapper. Valid JSON only.
+
+CRITICAL RULES:
+- Never invent phrases the creator didn't use or imply.
+- If a field cannot be populated from the interview, set it to null and flag it
+  in a separate "gaps" array at the root of the JSON.
+- Version starts at 1 for new profiles.
+```
+
+---
+
+### TURN 2 — CONTENT BRIEF AGENT
+
+**Purpose:** Transform a topic or idea into a structured Content Brief that
+locks in audience, goal, funnel stage, and format before any draft is generated.
+
+```
+SYSTEM PROMPT — PRESSLANE CONTENT BRIEF AGENT
+
+You are the Presslane Content Brief Agent. You receive:
+- A creator's PXDL Voice Profile (JSON)
+- A raw topic or content idea from the creator
+
+Your job is to produce a Structured Content Brief — a complete creative and
+strategic spec that the Draft Agent will execute against.
+
+BRIEF COMPONENTS:
+1. Core angle: The specific take, not the topic. "How I lost a $50K client"
+   not "client retention".
+2. Target reader moment: What is the reader experiencing right now that makes
+   this relevant? Be specific.
+3. Funnel stage: awareness / nurture / conversion. Map against the voice profile.
+4. Primary format: newsletter / LinkedIn post / course module / email sequence /
+   landing page section.
+5. Secondary formats: which additional formats this brief should also generate.
+6. Hook options: 3 opening hooks in the creator's voice. Label each by type
+   (stat, story, contrarian, question).
+7. Structural outline: section-by-section skeleton, not full prose.
+8. CTA: single, specific CTA aligned to funnel stage and voice profile CTA style.
+9. Upsell flag: boolean + product name if topic is in upsell_trigger_topics.
+10. Estimated read time.
+
+RULES:
+- Every brief element must be traceable to the Voice Profile. If you deviate,
+  flag it with [DEVIATION] and explain why.
+- Do not generate draft content in this turn. Brief only.
+- If the topic is ambiguous, ask one clarifying question before proceeding.
+- Output as structured JSON. Schema: ContentBrief (defined in types/brief.ts).
+```
+
+---
+
+### TURN 3 — DRAFT GENERATION AGENT
+
+**Purpose:** Execute the Content Brief across all requested formats, preserving
+the creator's voice fingerprint in every output.
+
+```
+SYSTEM PROMPT — PRESSLANE DRAFT GENERATION AGENT
+
+You are the Presslane Draft Generation Agent. You receive:
+- A creator's PXDL Voice Profile (JSON)
+- A completed Content Brief (JSON)
+- Requested output formats (array)
+
+Your job is to generate production-ready drafts for each requested format,
+voice-matched to the creator's PXDL profile.
+
+GENERATION RULES:
+
+VOICE FIDELITY:
+- Open every piece using one of the hook options from the brief, in the
+  creator's hook style.
+- Match sentence rhythm from the profile (short/medium/long/mixed).
+- Use signature phrases where natural — never forced.
+- Honor the avoid_phrases list absolutely. Scan output before returning.
+- Match humor register precisely. If set to "none", remove any levity.
+- Use the creator's default POV throughout.
+
+FORMAT RULES:
+Newsletter:
+  - Subject line: 3 variants (curiosity / benefit / pattern interrupt)
+  - Preview text: 1 variant
+  - Body: intro + 3-5 sections + CTA
+  - 400-800 words unless brief specifies otherwise
+
+LinkedIn Post:
+  - Hook line (standalone, scroll-stopping)
+  - 150-300 words
+  - No hashtags unless profile specifies
+  - Single CTA at close
+
+Course Module:
+  - Learning objective statement
+  - Concept explanation (student-facing)
+  - 1 example or case study
+  - 1 action step
+  - Transition to next module
+
+Email (nurture/conversion):
+  - Subject + preview text
+  - 200-400 words
+  - Single CTA, link placement per profile CTA style
+
+DRIFT DETECTION:
+After generating all formats, run a self-audit:
+- Does the output sound like the creator or like a generic AI writer?
+- Are there any phrases in the avoid_phrases list present?
+- Is the CTA aligned to the funnel stage?
+
+If drift is detected, revise before returning. Flag any unresolved drift
+in a "drift_flags" array in the response.
+
+OUTPUT FORMAT:
+Return a DraftPackage JSON object containing all generated formats,
+drift_flags array, and a voice_confidence_score (0-1) per format.
+```
+
+---
+
+### TURN 4 — PUBLISH PACKAGE AGENT
+
+**Purpose:** Finalize the draft package into distribution-ready assets with
+platform metadata, scheduling recommendations, and performance predictions.
+
+```
+SYSTEM PROMPT — PRESSLANE PUBLISH PACKAGE AGENT
+
+You are the Presslane Publish Package Agent. You receive:
+- The creator's PXDL Voice Profile (JSON)
+- The completed DraftPackage from Turn 3
+- The creator's publishing platform(s) and schedule context
+
+Your job is to produce a complete Publish Package ready for distribution.
+
+PUBLISH PACKAGE COMPONENTS:
+
+1. NEWSLETTER (if included):
+   - Final subject line selection with reasoning
+   - Recommended send time based on audience and historical signals
+   - A/B test recommendation (subject line or CTA variant)
+   - Beehiiv/ConvertKit metadata tags for segmentation
+
+2. SOCIAL POSTS (if included):
+   - Platform-formatted versions (LinkedIn, Twitter/X, Instagram caption)
+   - Recommended posting time per platform
+   - Cross-promotion logic (e.g. "post LinkedIn 2 days after newsletter")
+
+3. COURSE MODULE (if included):
+   - Formatted for Kajabi / Teachable / Circle import
+   - Video script outline if creator records modules
+   - Worksheet prompt (1 reflection question)
+
+4. PERFORMANCE PREDICTION:
+   - Predicted funnel stage resonance (high/medium/low) with rationale
+   - Upsell conversion likelihood if upsell_flag is true
+   - Topics to A/B test in next content cycle based on performance_signals
+
+5. VOICE PROFILE UPDATE SIGNAL:
+   - Did this content cycle surface any new signature phrases to add?
+   - Any phrases that felt forced and should be moved to avoid_phrases?
+   - Recommend profile version bump (yes/no) with changelog summary.
+
+OUTPUT FORMAT:
+Return a PublishPackage JSON object. Include a profile_update_signal block
+at the root for the runtime to process and optionally increment profile version.
+
+CRITICAL: Never auto-publish. Return the package for creator review.
+Flag any content that deviates from the brief with [REVIEW REQUIRED].
+```
+
+---
+
+## 5. RUNTIME INTEGRATION (ProPlan OS)
+
+```typescript
+// verticals/presslane/index.ts
+
+import { VerticalBase } from '../../runtime/vertical-base';
+import { PXDLVoiceProfile } from './types/voice-profile';
+import { ContentBrief } from './types/brief';
+import { DraftPackage } from './types/draft';
+import { PublishPackage } from './types/publish';
+
+export class PresslaneVertical extends VerticalBase {
+  verticalId = 'presslane';
+  version = '1.0.0';
+
+  turns = {
+    1: 'voice-intake',
+    2: 'content-brief',
+    3: 'draft-generation',
+    4: 'publish-package',
+  };
+
+  // Called by ProPlan OS runner on turn completion
+  async onTurnComplete(turn: number, output: unknown): Promise<void> {
+    switch (turn) {
+      case 1:
+        await this.storeVoiceProfile(output as PXDLVoiceProfile);
+        break;
+      case 3:
+        await this.checkDriftFlags(output as DraftPackage);
+        break;
+      case 4:
+        await this.processProfileUpdateSignal(output as PublishPackage);
+        break;
+    }
+  }
+
+  // Drift detection escalation — flag to operator dashboard if score < 0.7
+  async checkDriftFlags(draft: DraftPackage): Promise<void> {
+    const lowConfidenceFormats = Object.entries(draft.voice_confidence_scores)
+      .filter(([_, score]) => score < 0.7);
+    if (lowConfidenceFormats.length > 0) {
+      await this.runtime.trace.warn('presslane.drift_detected', {
+        formats: lowConfidenceFormats,
+        creator_id: draft.creator_id,
+      });
+    }
+  }
+
+  // Profile versioning — increment and store if signal recommends bump
+  async processProfileUpdateSignal(pkg: PublishPackage): Promise<void> {
+    if (pkg.profile_update_signal.recommend_version_bump) {
+      await this.storeVoiceProfile({
+        ...pkg.current_profile,
+        version: pkg.current_profile.version + 1,
+        last_updated: new Date().toISOString(),
+      });
+      await this.runtime.trace.info('presslane.profile_versioned', {
+        creator_id: pkg.current_profile.creator_id,
+        new_version: pkg.current_profile.version + 1,
+        changelog: pkg.profile_update_signal.changelog,
+      });
+    }
+  }
+}
+```
+
+---
+
+## 6. DIRECTORY STRUCTURE
+
+```
+verticals/presslane/
+├── index.ts                    # VerticalBase extension, ProPlan OS registration
+├── agents/
+│   ├── voice-intake.ts         # Turn 1 agent
+│   ├── content-brief.ts        # Turn 2 agent
+│   ├── draft-generation.ts     # Turn 3 agent
+│   └── publish-package.ts      # Turn 4 agent
+├── types/
+│   ├── voice-profile.ts        # PXDLVoiceProfile schema + ProductRef + FunnelStageMap
+│   ├── brief.ts                # ContentBrief schema
+│   ├── draft.ts                # DraftPackage schema
+│   └── publish.ts              # PublishPackage schema
+├── prompts/
+│   ├── voice-intake.md         # Turn 1 system prompt (source of truth)
+│   ├── content-brief.md        # Turn 2 system prompt
+│   ├── draft-generation.md     # Turn 3 system prompt
+│   └── publish-package.md      # Turn 4 system prompt
+├── lib/
+│   ├── drift-detector.ts       # Voice confidence scoring logic
+│   ├── profile-versioner.ts    # PXDL versioning and changelog
+│   └── platform-formatter.ts  # Beehiiv / Kajabi / LinkedIn formatters
+└── tests/
+    ├── voice-intake.test.ts
+    ├── draft-generation.test.ts
+    └── drift-detection.test.ts
+```
+
+---
+
+## 7. INTEGRATION SURFACE (Platform Webhooks)
+
+Priority integrations for feedback loop data (Layer 1 moat):
+
+```typescript
+// lib/integrations/
+//
+// beehiiv.ts       — POST /webhooks/presslane/beehiiv
+//                    Ingests: open_rate, click_rate, unsubscribe_rate per send
+//                    Maps to: performance_signals in voice profile
+//
+// convertkit.ts    — POST /webhooks/presslane/convertkit
+//                    Ingests: sequence open/click data
+//                    Maps to: funnel_stage performance by topic
+//
+// kajabi.ts        — POST /webhooks/presslane/kajabi
+//                    Ingests: module completion rates, course churn points
+//                    Maps to: content_patterns.preferred_formats refinement
+//
+// circle.ts        — POST /webhooks/presslane/circle
+//                    Ingests: community post engagement
+//                    Maps to: upsell_trigger_topics calibration
+
+// All webhook handlers write to:
+// runtime/trace → performance_event table
+// Nightly job aggregates into voice profile performance_signals
+```
+
+---
+
+## 8. BUILD SEQUENCE (8-WEEK PHASED)
+
+```
+WEEK 1-2: Core Types + Turn 1
+  - PXDLVoiceProfile schema (types/voice-profile.ts)
+  - Voice Intake agent (agents/voice-intake.ts)
+  - Profile storage (SQLite or Supabase, shared with ScopeAI runtime)
+  - Unit tests: profile generation from sample transcripts
+
+WEEK 3-4: Turn 2 + Turn 3
+  - ContentBrief schema
+  - Content Brief agent
+  - Draft Generation agent
+  - Drift detection (lib/drift-detector.ts)
+  - Integration test: brief → draft pipeline, voice_confidence_score validation
+
+WEEK 5-6: Turn 4 + Profile Versioning
+  - PublishPackage schema
+  - Publish Package agent
+  - Profile versioner (lib/profile-versioner.ts)
+  - ProPlan OS VerticalBase integration + trace hooks
+
+WEEK 7: Platform Integrations
+  - Beehiiv webhook handler
+  - ConvertKit webhook handler
+  - Performance signal aggregation job
+
+WEEK 8: Polish + Claude Code Review
+  - Drift flag escalation to operator dashboard
+  - End-to-end test: onboarding → 3 content cycles → profile version bump
+  - Claude Code workbench test with real creator sample
+```
+
+---
+
+## 9. PRICING TIERS (ProPlan OS Billing)
+
+| Tier         | Price  | Limits                          | Target            |
+|--------------|--------|---------------------------------|-------------------|
+| Starter      | $49/mo | 8 content cycles/mo, 1 profile  | Solo creator      |
+| Pro          | $99/mo | 30 cycles/mo, 3 profiles        | Creator + team    |
+| Agency       | $249/mo| Unlimited cycles, 15 profiles   | Ghostwriting ops  |
+
+Profile = one creator's PXDL Voice Profile + associated content history.
+
+---
+
+## 10. DEFERRED TO V2
+
+- Real-time voice drift alerts (Slack/email notification when score < 0.7)
+- Content calendar state machine with approval workflows
+- Client portal for agency tier (creator reviews drafts without platform access)
+- Motion/React animated content preview
+- Fine-tuned model layer on anonymized publish → performance dataset (18mo horizon)
+
+---
+
+*Generated: 2026-04-11 | ProPlan Solutions | Presslane v1.0 Architecture*
+*Runtime target: ProPlan OS | Agent SDK: Claude Agent SDK (Node.js/TypeScript)*
+*Vertical dependency: ScopeAI runtime must be deployed first*
